@@ -2,159 +2,285 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitiesList = document.getElementById("activities-list");
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
+  const teacherRequired = document.getElementById("teacher-required");
   const messageDiv = document.getElementById("message");
+  const accountButton = document.getElementById("account-button");
+  const accountMenu = document.getElementById("account-menu");
+  const loginButton = document.getElementById("login-button");
+  const loggedInMenu = document.getElementById("logged-in-menu");
+  const teacherName = document.getElementById("teacher-name");
+  const logoutButton = document.getElementById("logout-button");
+  const loginModal = document.getElementById("login-modal");
+  const loginForm = document.getElementById("login-form");
+  const loginError = document.getElementById("login-error");
+  let currentTeacher = null;
 
-  // Function to fetch activities from API
+  function showMessage(text, className) {
+    messageDiv.textContent = text;
+    messageDiv.className = `message ${className}`;
+    window.setTimeout(() => messageDiv.classList.add("hidden"), 5000);
+  }
+
+  function updateAccountControls() {
+    const isTeacher = Boolean(currentTeacher);
+    loginButton.classList.toggle("hidden", isTeacher);
+    loggedInMenu.classList.toggle("hidden", !isTeacher);
+    teacherName.textContent = currentTeacher || "";
+    signupForm.classList.toggle("hidden", !isTeacher);
+    teacherRequired.classList.toggle("hidden", isTeacher);
+  }
+
+  function closeLoginModal() {
+    loginModal.classList.add("hidden");
+    loginError.classList.add("hidden");
+    loginForm.reset();
+  }
+
+  function openLoginModal() {
+    accountMenu.classList.add("hidden");
+    accountButton.setAttribute("aria-expanded", "false");
+    loginModal.classList.remove("hidden");
+    document.getElementById("username").focus();
+  }
+
   async function fetchActivities() {
     try {
       const response = await fetch("/activities");
+      if (!response.ok) {
+        throw new Error("Could not load activities");
+      }
       const activities = await response.json();
 
-      // Clear loading message
-      activitiesList.innerHTML = "";
+      activitiesList.replaceChildren();
+      while (activitySelect.options.length > 1) {
+        activitySelect.remove(1);
+      }
 
-      // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
         const activityCard = document.createElement("div");
         activityCard.className = "activity-card";
 
+        const title = document.createElement("h4");
+        title.textContent = name;
+        activityCard.appendChild(title);
+
+        const description = document.createElement("p");
+        description.textContent = details.description;
+        activityCard.appendChild(description);
+
+        const schedule = document.createElement("p");
+        const scheduleLabel = document.createElement("strong");
+        scheduleLabel.textContent = "Schedule: ";
+        schedule.append(scheduleLabel, document.createTextNode(details.schedule));
+        activityCard.appendChild(schedule);
+
         const spotsLeft =
           details.max_participants - details.participants.length;
+        const availability = document.createElement("p");
+        const availabilityLabel = document.createElement("strong");
+        availabilityLabel.textContent = "Availability: ";
+        availability.append(
+          availabilityLabel,
+          document.createTextNode(`${spotsLeft} spots left`)
+        );
+        activityCard.appendChild(availability);
 
-        // Create participants HTML with delete icons instead of bullet points
-        const participantsHTML =
-          details.participants.length > 0
-            ? `<div class="participants-section">
-              <h5>Participants:</h5>
-              <ul class="participants-list">
-                ${details.participants
-                  .map(
-                    (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
-                  )
-                  .join("")}
-              </ul>
-            </div>`
-            : `<p><em>No participants yet</em></p>`;
+        const participantsContainer = document.createElement("div");
+        participantsContainer.className = "participants-container";
+        if (details.participants.length > 0) {
+          const participantsSection = document.createElement("div");
+          participantsSection.className = "participants-section";
+          const participantsHeading = document.createElement("h5");
+          participantsHeading.textContent = "Participants:";
+          participantsSection.appendChild(participantsHeading);
 
-        activityCard.innerHTML = `
-          <h4>${name}</h4>
-          <p>${details.description}</p>
-          <p><strong>Schedule:</strong> ${details.schedule}</p>
-          <p><strong>Availability:</strong> ${spotsLeft} spots left</p>
-          <div class="participants-container">
-            ${participantsHTML}
-          </div>
-        `;
+          const participantsList = document.createElement("ul");
+          participantsList.className = "participants-list";
+          details.participants.forEach((email) => {
+            const participant = document.createElement("li");
+            const participantEmail = document.createElement("span");
+            participantEmail.className = "participant-email";
+            participantEmail.textContent = email;
+            participant.appendChild(participantEmail);
 
+            if (currentTeacher) {
+              const removeButton = document.createElement("button");
+              removeButton.className = "delete-btn";
+              removeButton.type = "button";
+              removeButton.textContent = "Remove";
+              removeButton.setAttribute(
+                "aria-label",
+                `Remove ${email} from ${name}`
+              );
+              removeButton.dataset.activity = name;
+              removeButton.dataset.email = email;
+              removeButton.addEventListener("click", handleUnregister);
+              participant.appendChild(removeButton);
+            }
+
+            participantsList.appendChild(participant);
+          });
+          participantsSection.appendChild(participantsList);
+          participantsContainer.appendChild(participantsSection);
+        } else {
+          const noParticipants = document.createElement("p");
+          const note = document.createElement("em");
+          note.textContent = "No participants yet";
+          noParticipants.appendChild(note);
+          participantsContainer.appendChild(noParticipants);
+        }
+        activityCard.appendChild(participantsContainer);
         activitiesList.appendChild(activityCard);
 
-        // Add option to select dropdown
         const option = document.createElement("option");
         option.value = name;
         option.textContent = name;
         activitySelect.appendChild(option);
       });
-
-      // Add event listeners to delete buttons
-      document.querySelectorAll(".delete-btn").forEach((button) => {
-        button.addEventListener("click", handleUnregister);
-      });
     } catch (error) {
-      activitiesList.innerHTML =
-        "<p>Failed to load activities. Please try again later.</p>";
+      activitiesList.textContent =
+        "Failed to load activities. Please try again later.";
       console.error("Error fetching activities:", error);
     }
   }
 
-  // Handle unregister functionality
   async function handleUnregister(event) {
-    const button = event.target;
-    const activity = button.getAttribute("data-activity");
-    const email = button.getAttribute("data-email");
+    const button = event.currentTarget;
+    const activity = button.dataset.activity;
+    const email = button.dataset.email;
 
     try {
       const response = await fetch(
         `/activities/${encodeURIComponent(
           activity
         )}/unregister?email=${encodeURIComponent(email)}`,
-        {
-          method: "DELETE",
-        }
+        { method: "DELETE" }
       );
-
       const result = await response.json();
 
-      if (response.ok) {
-        messageDiv.textContent = result.message;
-        messageDiv.className = "success";
-
-        // Refresh activities list to show updated participants
-        fetchActivities();
-      } else {
-        messageDiv.textContent = result.detail || "An error occurred";
-        messageDiv.className = "error";
+      if (!response.ok) {
+        throw new Error(result.detail || "An error occurred");
       }
 
-      messageDiv.classList.remove("hidden");
-
-      // Hide message after 5 seconds
-      setTimeout(() => {
-        messageDiv.classList.add("hidden");
-      }, 5000);
+      showMessage(result.message, "success");
+      await fetchActivities();
     } catch (error) {
-      messageDiv.textContent = "Failed to unregister. Please try again.";
-      messageDiv.className = "error";
-      messageDiv.classList.remove("hidden");
+      showMessage(error.message || "Failed to unregister. Please try again.", "error");
       console.error("Error unregistering:", error);
     }
   }
 
-  // Handle form submission
   signupForm.addEventListener("submit", async (event) => {
     event.preventDefault();
 
     const email = document.getElementById("email").value;
-    const activity = document.getElementById("activity").value;
+    const activity = activitySelect.value;
 
     try {
       const response = await fetch(
         `/activities/${encodeURIComponent(
           activity
         )}/signup?email=${encodeURIComponent(email)}`,
-        {
-          method: "POST",
-        }
+        { method: "POST" }
       );
-
       const result = await response.json();
 
-      if (response.ok) {
-        messageDiv.textContent = result.message;
-        messageDiv.className = "success";
-        signupForm.reset();
-
-        // Refresh activities list to show updated participants
-        fetchActivities();
-      } else {
-        messageDiv.textContent = result.detail || "An error occurred";
-        messageDiv.className = "error";
+      if (!response.ok) {
+        throw new Error(result.detail || "An error occurred");
       }
 
-      messageDiv.classList.remove("hidden");
-
-      // Hide message after 5 seconds
-      setTimeout(() => {
-        messageDiv.classList.add("hidden");
-      }, 5000);
+      showMessage(result.message, "success");
+      signupForm.reset();
+      await fetchActivities();
     } catch (error) {
-      messageDiv.textContent = "Failed to sign up. Please try again.";
-      messageDiv.className = "error";
-      messageDiv.classList.remove("hidden");
+      showMessage(error.message || "Failed to sign up. Please try again.", "error");
       console.error("Error signing up:", error);
     }
   });
 
-  // Initialize app
-  fetchActivities();
+  accountButton.addEventListener("click", () => {
+    const isExpanded = accountButton.getAttribute("aria-expanded") === "true";
+    accountButton.setAttribute("aria-expanded", String(!isExpanded));
+    accountMenu.classList.toggle("hidden", isExpanded);
+  });
+
+  loginButton.addEventListener("click", openLoginModal);
+  document.getElementById("cancel-login").addEventListener("click", closeLoginModal);
+  loginModal.addEventListener("click", (event) => {
+    if (event.target === loginModal) {
+      closeLoginModal();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !loginModal.classList.contains("hidden")) {
+      closeLoginModal();
+    }
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    loginError.classList.add("hidden");
+
+    try {
+      const response = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("username").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.detail || "Unable to log in");
+      }
+
+      currentTeacher = result.username;
+      updateAccountControls();
+      closeLoginModal();
+      await fetchActivities();
+    } catch (error) {
+      loginError.textContent = error.message || "Unable to log in";
+      loginError.classList.remove("hidden");
+      console.error("Error logging in:", error);
+    }
+  });
+
+  logoutButton.addEventListener("click", async () => {
+    try {
+      const response = await fetch("/auth/logout", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.detail || "Unable to log out");
+      }
+
+      currentTeacher = null;
+      updateAccountControls();
+      showMessage(result.message, "success");
+      await fetchActivities();
+    } catch (error) {
+      showMessage(error.message || "Unable to log out", "error");
+      console.error("Error logging out:", error);
+    }
+  });
+
+  async function initialize() {
+    try {
+      const response = await fetch("/auth/me");
+      if (response.ok) {
+        const result = await response.json();
+        currentTeacher = result.username;
+      } else if (response.status !== 401) {
+        throw new Error("Could not verify the teacher session");
+      }
+    } catch (error) {
+      showMessage("Could not verify login status. Please reload the page.", "error");
+      console.error("Error checking teacher session:", error);
+    }
+
+    updateAccountControls();
+    await fetchActivities();
+  }
+
+  initialize();
 });
